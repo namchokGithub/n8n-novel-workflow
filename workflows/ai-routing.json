@@ -1,0 +1,175 @@
+{
+  "name": "ai-routing",
+  "nodes": [
+    {
+      "id": "webhook-001",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [240, 300],
+      "parameters": {
+        "path": "ai-route",
+        "httpMethod": "POST",
+        "responseMode": "responseNode"
+      },
+      "webhookId": "ai-routing-webhook"
+    },
+    {
+      "id": "switch-001",
+      "name": "Route by Task Type",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [460, 300],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "rules": [
+            {
+              "outputKey": "summarize",
+              "conditions": {
+                "options": { "caseSensitive": false },
+                "conditions": [
+                  { "leftValue": "={{ $json.task_type }}", "rightValue": "summarize", "operator": { "type": "string", "operation": "equals" } }
+                ]
+              }
+            },
+            {
+              "outputKey": "tag",
+              "conditions": {
+                "conditions": [
+                  { "leftValue": "={{ $json.task_type }}", "rightValue": "tag", "operator": { "type": "string", "operation": "equals" } }
+                ]
+              }
+            },
+            {
+              "outputKey": "cleanup",
+              "conditions": {
+                "conditions": [
+                  { "leftValue": "={{ $json.task_type }}", "rightValue": "cleanup", "operator": { "type": "string", "operation": "equals" } }
+                ]
+              }
+            }
+          ]
+        },
+        "fallbackOutput": "none"
+      }
+    },
+    {
+      "id": "claude-001",
+      "name": "Claude - Summarize",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [700, 160],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "headers": {
+          "parameters": [
+            { "name": "x-api-key", "value": "={{ $env.ANTHROPIC_API_KEY }}" },
+            { "name": "anthropic-version", "value": "2023-06-01" }
+          ]
+        },
+        "body": {
+          "contentType": "json",
+          "rawBody": "={\n  \"model\": \"claude-sonnet-4-6\",\n  \"max_tokens\": 1024,\n  \"system\": \"You are a concise summarizer. Return only the summary, no preamble.\",\n  \"messages\": [{ \"role\": \"user\", \"content\": {{ JSON.stringify($json.content) }} }]\n}"
+        }
+      }
+    },
+    {
+      "id": "openai-001",
+      "name": "OpenAI - Tag",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [700, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "headers": {
+          "parameters": [
+            { "name": "Authorization", "value": "=Bearer {{ $env.OPENAI_API_KEY }}" }
+          ]
+        },
+        "body": {
+          "contentType": "json",
+          "rawBody": "={\n  \"model\": \"gpt-4o-mini\",\n  \"messages\": [\n    { \"role\": \"system\", \"content\": \"Extract 3-5 topic tags from the text. Return as JSON array of strings only.\" },\n    { \"role\": \"user\", \"content\": {{ JSON.stringify($json.content) }} }\n  ]\n}"
+        }
+      }
+    },
+    {
+      "id": "claude-002",
+      "name": "Claude - Cleanup",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [700, 440],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "headers": {
+          "parameters": [
+            { "name": "x-api-key", "value": "={{ $env.ANTHROPIC_API_KEY }}" },
+            { "name": "anthropic-version", "value": "2023-06-01" }
+          ]
+        },
+        "body": {
+          "contentType": "json",
+          "rawBody": "={\n  \"model\": \"claude-sonnet-4-6\",\n  \"max_tokens\": 2048,\n  \"system\": \"Clean and reformat the Markdown. Fix grammar, normalize headers, remove redundancy. Return only the cleaned Markdown.\",\n  \"messages\": [{ \"role\": \"user\", \"content\": {{ JSON.stringify($json.content) }} }]\n}"
+        }
+      }
+    },
+    {
+      "id": "merge-001",
+      "name": "Merge Results",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [940, 300],
+      "parameters": {
+        "mode": "passThrough",
+        "output": "input1"
+      }
+    },
+    {
+      "id": "respond-001",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1160, 300],
+      "parameters": {
+        "options": {},
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ result: $json }) }}"
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [[{ "node": "Route by Task Type", "type": "main", "index": 0 }]]
+    },
+    "Route by Task Type": {
+      "main": [
+        [{ "node": "Claude - Summarize", "type": "main", "index": 0 }],
+        [{ "node": "OpenAI - Tag", "type": "main", "index": 0 }],
+        [{ "node": "Claude - Cleanup", "type": "main", "index": 0 }]
+      ]
+    },
+    "Claude - Summarize": {
+      "main": [[{ "node": "Merge Results", "type": "main", "index": 0 }]]
+    },
+    "OpenAI - Tag": {
+      "main": [[{ "node": "Merge Results", "type": "main", "index": 1 }]]
+    },
+    "Claude - Cleanup": {
+      "main": [[{ "node": "Merge Results", "type": "main", "index": 2 }]]
+    },
+    "Merge Results": {
+      "main": [[{ "node": "Respond to Webhook", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": ["routing", "ai", "openai", "claude"],
+  "meta": {
+    "description": "Webhook receiver that routes tasks to OpenAI or Claude based on task_type field: summarize → Claude, tag → OpenAI, cleanup → Claude."
+  }
+}

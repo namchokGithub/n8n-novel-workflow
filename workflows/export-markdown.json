@@ -1,0 +1,91 @@
+{
+  "name": "export-markdown",
+  "nodes": [
+    {
+      "id": "trigger-001",
+      "name": "Daily Export Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [240, 300],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 3 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "notion-001",
+      "name": "Get Published Pages",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2,
+      "position": [460, 300],
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "getAll",
+        "databaseId": "={{ $env.NOTION_DATABASE_ID }}",
+        "filterType": "manual",
+        "filters": {
+          "conditions": [
+            {
+              "key": "Status|select",
+              "condition": "equals",
+              "selectValue": "Published"
+            }
+          ]
+        },
+        "limit": 50
+      },
+      "credentials": {
+        "notionApi": {
+          "id": "notion-cred",
+          "name": "Notion API"
+        }
+      }
+    },
+    {
+      "id": "code-001",
+      "name": "Convert to Markdown",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300],
+      "parameters": {
+        "jsCode": "const items = [];\nfor (const item of $input.all()) {\n  const props = item.json.properties;\n  const title = props?.Name?.title?.[0]?.plain_text ?? 'Untitled';\n  const summary = props?.Summary?.rich_text?.[0]?.plain_text ?? '';\n  const tags = (props?.Tags?.multi_select ?? []).map(t => t.name).join(', ');\n  const date = props?.Date?.date?.start ?? new Date().toISOString().split('T')[0];\n  const content = props?.Content?.rich_text?.[0]?.plain_text ?? '';\n\n  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');\n  const filename = `${date}-${slug}.md`;\n\n  const markdown = [\n    `---`,\n    `title: \"${title}\"`,\n    `date: ${date}`,\n    `tags: [${tags}]`,\n    `notion_id: ${item.json.id}`,\n    `---`,\n    ``,\n    `## Summary`,\n    ``,\n    summary,\n    ``,\n    `## Content`,\n    ``,\n    content\n  ].join('\\n');\n\n  items.push({\n    json: { filename, title },\n    binary: {\n      data: {\n        data: Buffer.from(markdown).toString('base64'),\n        mimeType: 'text/markdown',\n        fileName: filename,\n        fileExtension: 'md'\n      }\n    }\n  });\n}\nreturn items;"
+      }
+    },
+    {
+      "id": "write-001",
+      "name": "Write Markdown File",
+      "type": "n8n-nodes-base.writeBinaryFile",
+      "typeVersion": 1,
+      "position": [900, 300],
+      "parameters": {
+        "fileName": "=/data/exports/{{ $json.filename }}",
+        "dataPropertyName": "data"
+      }
+    }
+  ],
+  "connections": {
+    "Daily Export Trigger": {
+      "main": [[{ "node": "Get Published Pages", "type": "main", "index": 0 }]]
+    },
+    "Get Published Pages": {
+      "main": [[{ "node": "Convert to Markdown", "type": "main", "index": 0 }]]
+    },
+    "Convert to Markdown": {
+      "main": [[{ "node": "Write Markdown File", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": ["notion", "export", "markdown", "notebooklm"],
+  "meta": {
+    "description": "Runs daily at 3am. Fetches 'Published' Notion pages, converts to frontmatter Markdown with title/date/tags, writes .md files to /data/exports/ for NotebookLM ingestion."
+  }
+}

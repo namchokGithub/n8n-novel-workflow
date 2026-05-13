@@ -1,0 +1,136 @@
+{
+  "name": "notion-summary",
+  "nodes": [
+    {
+      "id": "trigger-001",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [240, 300],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "notion-001",
+      "name": "Get Unsummarized Pages",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2,
+      "position": [460, 300],
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "getAll",
+        "databaseId": "={{ $env.NOTION_DATABASE_ID }}",
+        "filterType": "manual",
+        "filters": {
+          "conditions": [
+            {
+              "key": "Summarized|checkbox",
+              "condition": "equals",
+              "checkboxValue": false
+            }
+          ]
+        },
+        "limit": 10
+      },
+      "credentials": {
+        "notionApi": {
+          "id": "notion-cred",
+          "name": "Notion API"
+        }
+      }
+    },
+    {
+      "id": "code-001",
+      "name": "Build Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300],
+      "parameters": {
+        "jsCode": "const items = [];\nfor (const item of $input.all()) {\n  const title = item.json.properties?.Name?.title?.[0]?.plain_text ?? 'Untitled';\n  const content = item.json.properties?.Content?.rich_text?.[0]?.plain_text ?? '';\n  items.push({\n    json: {\n      pageId: item.json.id,\n      prompt: `Summarize the following note in 3 concise bullet points:\\n\\nTitle: ${title}\\n\\n${content}`\n    }\n  });\n}\nreturn items;"
+      }
+    },
+    {
+      "id": "http-001",
+      "name": "Claude - Summarize",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [900, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "headers": {
+          "parameters": [
+            { "name": "anthropic-version", "value": "2023-06-01" },
+            { "name": "x-api-key", "value": "={{ $env.ANTHROPIC_API_KEY }}" }
+          ]
+        },
+        "body": {
+          "contentType": "json",
+          "rawBody": "={\n  \"model\": \"claude-sonnet-4-6\",\n  \"max_tokens\": 512,\n  \"messages\": [{ \"role\": \"user\", \"content\": {{ JSON.stringify($json.prompt) }} }]\n}"
+        }
+      }
+    },
+    {
+      "id": "notion-002",
+      "name": "Write Summary Back",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2,
+      "position": [1120, 300],
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "update",
+        "pageId": "={{ $('Build Prompt').item.json.pageId }}",
+        "propertiesUi": {
+          "propertyValues": [
+            {
+              "key": "Summary|rich_text",
+              "textContent": "={{ $json.content[0].text }}"
+            },
+            {
+              "key": "Summarized|checkbox",
+              "checkboxValue": true
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "notionApi": {
+          "id": "notion-cred",
+          "name": "Notion API"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [[{ "node": "Get Unsummarized Pages", "type": "main", "index": 0 }]]
+    },
+    "Get Unsummarized Pages": {
+      "main": [[{ "node": "Build Prompt", "type": "main", "index": 0 }]]
+    },
+    "Build Prompt": {
+      "main": [[{ "node": "Claude - Summarize", "type": "main", "index": 0 }]]
+    },
+    "Claude - Summarize": {
+      "main": [[{ "node": "Write Summary Back", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": ["notion", "ai", "summarization"],
+  "meta": {
+    "description": "Fetches Notion pages without summaries, generates bullet-point summaries via Claude, writes results back to the page."
+  }
+}
